@@ -15,7 +15,7 @@ npm install       # downloads Chromium — the big step
 cp .env.example .env
 ```
 
-Node 22.12+ (Puppeteer 25 requires it). If the Chromium download is blocked in your environment, install one yourself and point at it:
+Node 22.20+ or 24.5+ (the `engines` range in `package.json`; Puppeteer 25 needs a recent Node). If the Chromium download is blocked in your environment, install one yourself and point at it:
 
 ```bash
 apt-get install -y chromium
@@ -67,23 +67,23 @@ curl -s localhost:4034/flows | jq '.flows[] | {route, price, inputs: (.inputs|ke
 
 Free, and it's the schema you validate against locally before paying.
 
-## 4. The three free failures
+## 4. The free failures
 
-Worth trying deliberately, because they're the ones that don't cost you anything:
+Worth trying deliberately, because they're the ones that don't cost you anything. They are only checked on a request that carries an `X-PAYMENT` header (any value will do here, since the check runs before the payment is read), so the examples send a dummy one. Without it you get the 402 challenge.
 
 ```bash
 # Wrong flow name
-curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -d '{}' | jq
+curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -H 'X-PAYMENT: x' -d '{}' | jq
 # { "error": "FLOW_NOT_FOUND", "available": ["demo-booking", "demo-catalog"], … }
 
 # Missing a required input
-curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -d '{}' | jq -r .message
+curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -H 'X-PAYMENT: x' -d '{}' | jq -r .message
 # missing required input "name"
 
 # Browser down (stop Chromium and retry) → 503 BROWSER_UNAVAILABLE
 ```
 
-All three are checked **before** the paywall. That ordering is deliberate: x402 is pay-then-serve, so anything that makes a run impossible has to be caught while the caller still has their money.
+The unknown flow (404), bad inputs (400), a navigation the flow forbids (422 `FLOW_BLOCKED`) and a missing browser (503) are all checked **before** the paywall. That ordering is deliberate: x402 is pay-then-serve, so anything that makes a run impossible has to be caught while the caller still has their money.
 
 ## 5. Your first 402
 
@@ -245,9 +245,11 @@ One browser is shared across runs; each run gets a fresh incognito context, so c
 
 ```bash
 NETWORK=base
-SOLANA_NETWORK=mainnet-beta
+# Solana is mainnet unless SOLANA_NETWORK=devnet; no value is needed for mainnet.
 FACILITATOR_URL=https://facilitator.payai.network
 SOLANA_FACILITATOR_URL=https://facilitator.payai.network
+# The built-in fee payer is the devnet sponsor; mainnet needs the mainnet one.
+SOLANA_FEE_PAYER=CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww
 PAY_TO_ADDRESS=0xYourRealWallet
 SOLANA_PAY_TO_ADDRESS=YourRealSolanaWallet
 PUBLIC_BASE_URL=https://bridge.example.com
@@ -258,8 +260,9 @@ Checklist:
 
 - **Re-read the ToS section for every flow you serve.** This is the one that will actually cause you problems.
 - **Set `PUBLIC_BASE_URL`.** It's used both for the 402 `resource` field (facilitators check it) *and* to resolve `{{baseUrl}}` in flows.
-- **Set `SIGNING_SECRET`**, or run records are signed with a public dev key and prove nothing.
-- **Leave `EXTRA_ALLOW_HOSTS` empty** unless you know exactly why you're widening it. Per-flow `allowHosts` is the boundary.
+- **Set `SIGNING_SECRET`**, or run records are signed with a public dev key (published in `src/sign.ts`) and anyone can forge one that `/verify` accepts.
+- **Check the facilitators.** `facilitator.payai.network` lists `base` and `solana`; the default EVM facilitator (`x402.org/facilitator`) lists test networks only, so `NETWORK=base` needs `FACILITATOR_URL` set as above. Re-check with `curl <facilitator>/supported`.
+- **Keep `EXTRA_ALLOW_HOSTS` empty** unless a flow needs it. Per-flow `allowHosts` is the boundary. One case needs it: the bundled demo flows allow only `localhost`, so with a public `PUBLIC_BASE_URL` their `{{baseUrl}}/demo/...` page is refused with a free `422 FLOW_BLOCKED`. Set `EXTRA_ALLOW_HOSTS=bridge.example.com` (your host), or serve your own flows.
 - **Give Chromium memory.** In Docker, `--shm-size=1gb`; without it Chromium crashes on large pages under load.
 - **Cap concurrency.** Each run is a real page. A queue in front of this is the difference between a service and an outage.
 

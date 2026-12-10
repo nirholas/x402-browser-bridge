@@ -3,8 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>x402-browser-bridge — website flows as paid APIs</title>
-<meta name="description" content="Declare a website flow in YAML, Puppeteer executes it, and the extracted data, screenshots and step log come back in an x402-paid response. USDC on Base or Solana.">
+<title>x402-browser-bridge: turn a website flow into an x402-paid API (YAML + Puppeteer)</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="favicon.svg">
+<link rel="canonical" href="https://nirholas.github.io/x402-browser-bridge/">
+<meta name="description" content="x402-browser-bridge turns a declared website flow into a paid API: you write the click path in YAML, a headless Puppeteer browser runs it, and extracted data, screenshots and a signed step log come back in the response. $0.05 per run by default, paid in USDC over x402 on Base or Solana. Bundled flows only drive pages this repo serves.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="x402-browser-bridge">
+<meta property="og:title" content="x402-browser-bridge: turn a website flow into an x402-paid API (YAML + Puppeteer)">
+<meta property="og:description" content="x402-browser-bridge turns a declared website flow into a paid API: you write the click path in YAML, a headless Puppeteer browser runs it, and extracted data, screenshots and a signed step log come back in the response. $0.05 per run by default, paid in USDC over x402 on Base or Solana. Bundled flows only drive pages this repo serves.">
+<meta property="og:url" content="https://nirholas.github.io/x402-browser-bridge/">
+<meta property="og:image" content="https://nirholas.github.io/x402-browser-bridge/og.svg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="x402-browser-bridge: turn a website flow into an x402-paid API (YAML + Puppeteer)">
+<meta name="twitter:description" content="x402-browser-bridge turns a declared website flow into a paid API: you write the click path in YAML, a headless Puppeteer browser runs it, and extracted data, screenshots and a signed step log come back in the response. $0.05 per run by default, paid in USDC over x402 on Base or Solana. Bundled flows only drive pages this repo serves.">
+<meta name="twitter:image" content="https://nirholas.github.io/x402-browser-bridge/og.svg">
+<link rel="alternate" type="text/plain" href="llms.txt" title="For language models">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"x402-browser-bridge","description":"x402-browser-bridge turns a declared website flow into a paid API: you write the click path in YAML, a headless Puppeteer browser runs it, and extracted data, screenshots and a signed step log come back in the response. $0.05 per run by default, paid in USDC over x402 on Base or Solana. Bundled flows only drive pages this repo serves.","url":"https://nirholas.github.io/x402-browser-bridge/","codeRepository":"https://github.com/nirholas/x402-browser-bridge","programmingLanguage":"TypeScript","runtimePlatform":"Node.js","license":"https://www.apache.org/licenses/LICENSE-2.0","author":{"@type":"Person","name":"nirholas","url":"https://github.com/nirholas"},"keywords":"x402, browser automation, Puppeteer, YAML flows, AI agents, agentic commerce, HTTP 402, USDC, Base, Solana"}</script>
 <style>
   :root {
     --accent: #0052ff;
@@ -160,7 +175,7 @@ extract:
 
   <h2>Failure is an artifact, not an error</h2>
   <div class="flow">
-    <svg viewBox="0 0 720 190" role="img" aria-label="Unknown flow, bad inputs and no browser fail free before the paywall; past it, both completed and failed runs return a 200 artifact">
+    <svg viewBox="0 0 720 190" role="img" aria-label="Unknown flow, bad inputs, a forbidden navigation and no browser fail free before the paywall; past it, both completed and failed runs return a 200 artifact">
       <defs>
         <marker id="ar4" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto">
           <path d="M0,0 L8,3 L0,6 z" fill="currentColor"/>
@@ -182,7 +197,7 @@ extract:
         <text x="398" y="55" text-anchor="middle" font-size="11">paywall</text>
         <rect x="524" y="34" width="124" height="34" rx="7" fill="none" stroke="currentColor" stroke-width="1.5"/>
         <text x="586" y="55" text-anchor="middle" font-size="11">browser runs</text>
-        <text x="220" y="146" text-anchor="middle" font-size="10.5" opacity=".75">404 / 400 / 503</text>
+        <text x="220" y="146" text-anchor="middle" font-size="10.5" opacity=".75">404 / 400 / 422 / 503</text>
         <text x="220" y="162" text-anchor="middle" font-size="10.5" opacity=".6">free — not charged</text>
         <text x="668" y="120" text-anchor="end" font-size="10.5" opacity=".8">200 completed</text>
         <text x="668" y="160" text-anchor="end" font-size="10.5" opacity=".8">200 failed + step log</text>
@@ -190,7 +205,7 @@ extract:
     </svg>
   </div>
   <p>A failed run is still a <code>200</code>: the payment settled before the browser started, so a bare 500 would take the money and teach the caller nothing. Instead you get the step that broke, a screenshot of the page at that moment, and whatever the site said — which is usually the actual answer ("no tables available"), not a bug.</p>
-  <p><strong>What fails free, before payment:</strong> unknown flow (404), malformed inputs (400), and no browser available (503).</p>
+  <p><strong>What fails free, before payment:</strong> unknown flow (404), malformed inputs (400), a navigation the flow does not allow (422), and no browser available (503).</p>
 
   <h2>Safety model</h2>
   <div class="cards">

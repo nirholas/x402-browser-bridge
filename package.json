@@ -1,7 +1,7 @@
 {
   "name": "x402-browser-bridge",
   "version": "0.1.0",
-  "description": "Framework that turns any website flow into an x402-paid API — declare a flow in YAML, Puppeteer executes, artifact returned in-response",
+  "description": "x402-browser-bridge turns a declared website flow into a paid API: you write the click path in YAML, a headless Puppeteer browser runs it, and extracted data, screenshots and a signed step log come back in the response. $0.05 per run by default, paid in USDC over x402 on Base or Solana. Bundled flows only drive pages this repo serves.",
   "type": "module",
   "license": "Apache-2.0",
   "author": "nirholas <nichxbt@gmail.com>",
@@ -12,16 +12,15 @@
   "homepage": "https://nirholas.github.io/x402-browser-bridge/",
   "keywords": [
     "x402",
-    "micropayments",
-    "usdc",
-    "solana",
-    "base",
-    "ai-agents",
-    "agentic-commerce",
+    "browser automation",
     "puppeteer",
-    "browser-automation",
-    "yaml",
-    "web-automation"
+    "yaml flows",
+    "ai agents",
+    "agentic commerce",
+    "http 402",
+    "usdc",
+    "base",
+    "solana"
   ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -79,5 +78,8 @@
     "bigint-buffer": "$bigint-buffer",
     "ws@>=8.0.0 <8.23.0": "^8.23.1",
     "ws@>=7.0.0 <7.5.14": "^7.5.14"
+  },
+  "bugs": {
+    "url": "https://github.com/nirholas/x402-browser-bridge/issues"
   }
 }

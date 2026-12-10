@@ -22,11 +22,13 @@ curl -s localhost:4034/flows | jq '.flows[] | {route, price, inputs: (.inputs|ke
   "inputs": ["query"], "authorized": true }
 ```
 
-## 2. The three free failures
+## 2. The free failures
+
+These run on a request that carries an `X-PAYMENT` header; the dummy `x` below is enough because the checks come before the payment is read. Without the header you get the 402.
 
 ```bash
 # Unknown flow
-curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -d '{}' | jq
+curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -H 'X-PAYMENT: x' -d '{}' | jq
 ```
 ```jsonc
 { "error": "FLOW_NOT_FOUND", "flow": "nope",
@@ -36,12 +38,12 @@ curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -d '
 
 ```bash
 # Missing a required input
-curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -d '{}' | jq -r '.error, .message'
+curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -H 'X-PAYMENT: x' -d '{}' | jq -r '.error, .message'
 # INVALID_INPUT
 # missing required input "name"
 
 # Failing a pattern
-curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' \
+curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -H 'X-PAYMENT: x' \
   -d '{"name":"Ada","email":"not-an-email","date":"2026-09-01"}' | jq -r .message
 # input "email" does not match [^@\s]+@[^@\s]+\.[^@\s]+
 ```
@@ -196,6 +198,7 @@ curl -s -X POST localhost:4034/verify -H 'content-type: application/json' \
 # Wrong network signed      → 402 "unsupported rail: …"
 # Facilitator down          → 502 { "error": "facilitator_unreachable" }   (not charged)
 # Browser down              → 503 { "error": "BROWSER_UNAVAILABLE" }       (not charged)
+# Host not allowed by flow  → 422 { "error": "FLOW_BLOCKED" }             (not charged)
 ```
 
 There is no 5xx for a *flow* failure — that's always a 200 with `status: "failed"`.
