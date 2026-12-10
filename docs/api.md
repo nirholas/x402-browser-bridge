@@ -52,6 +52,7 @@ Body: the flow's declared inputs as JSON.
 |---|---|---|
 | 404 | `FLOW_NOT_FOUND` | No such flow. Response lists `available`. |
 | 400 | `INVALID_INPUT` | Missing required input or failed `pattern`. Response echoes the `inputs` schema. |
+| 422 | `FLOW_BLOCKED` | A non-optional `goto` would leave `allowHosts` (plus `EXTRA_ALLOW_HOSTS`), so the run could only fail. Response names the step and host. |
 | 503 | `BROWSER_UNAVAILABLE` | Chromium won't start. |
 
 ### `GET /flows` — free
@@ -92,6 +93,7 @@ Body: the flow's declared inputs as JSON.
 | 402 | `{ x402Version, error, accepts[] }` | No/invalid/unsupported payment |
 | 400 | `INVALID_INPUT` / `BAD_REQUEST` | Free |
 | 404 | `FLOW_NOT_FOUND` | Free |
+| 422 | `FLOW_BLOCKED` | Free |
 | 503 | `BROWSER_UNAVAILABLE` | Free |
 | 500 | `no_payment_rail` | No valid payTo on either rail |
 | 502 | `facilitator_unreachable` / `settlement_error` | Facilitator down; not charged |

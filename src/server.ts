@@ -9,7 +9,7 @@ import {
   usingSuiteDefaultPayTo,
   type RouteSchema,
 } from "./payments.js";
-import { loadFlows, validateInputs, inputFields, InputValidationError, type Flow } from "./flow.js";
+import { blockedGoto, loadFlows, validateInputs, inputFields, InputValidationError, type Flow } from "./flow.js";
 import { FlowRunner } from "./runner.js";
 import { signed, verify } from "./sign.js";
 import { ROUTE_SCHEMAS } from "./schemas.js";
@@ -34,9 +34,11 @@ const { flows, errors } = loadFlows(flowsDir);
 for (const error of errors) console.warn(`[flows] ${error}`);
 if (flows.size === 0) console.warn(`[flows] no valid flows found in ${flowsDir}/ — POST /run/:flow will 404`);
 
+const extraAllowHosts = (process.env.EXTRA_ALLOW_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean);
+
 const runner = new FlowRunner({
   baseUrl: publicBaseUrl,
-  extraAllowHosts: (process.env.EXTRA_ALLOW_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean),
+  extraAllowHosts,
   headless: process.env.HEADLESS !== "false",
   executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
 });
@@ -110,8 +112,9 @@ app.post("/run/:flow", async (req, res, next) => {
     return;
   }
 
+  let inputs: Record<string, unknown>;
   try {
-    validateInputs(flow, (req.body ?? {}) as Record<string, unknown>);
+    inputs = validateInputs(flow, (req.body ?? {}) as Record<string, unknown>);
   } catch (err) {
     if (err instanceof InputValidationError) {
       res.status(400).json({
@@ -123,6 +126,20 @@ app.post("/run/:flow", async (req, res, next) => {
       return;
     }
     throw err;
+  }
+
+  // A navigation the runner is certain to refuse (a host outside allowHosts and
+  // EXTRA_ALLOW_HOSTS) can only end in a failed run, so refuse it here, free.
+  const blocked = blockedGoto(flow, inputs, publicBaseUrl, extraAllowHosts);
+  if (blocked) {
+    res.status(422).json({
+      error: "FLOW_BLOCKED",
+      flow: flow.name,
+      message: `Step ${blocked.step} would navigate to ${blocked.host}, which this flow does not allow, so the run cannot complete. You have not been charged.`,
+      allowHosts: flow.allowHosts,
+      hint: "Operator: add the host to the flow's allowHosts or to EXTRA_ALLOW_HOSTS. The bundled demo flows allow only localhost, so with a public PUBLIC_BASE_URL set EXTRA_ALLOW_HOSTS to its host.",
+    });
+    return;
   }
 
   if (!(await runner.available())) {

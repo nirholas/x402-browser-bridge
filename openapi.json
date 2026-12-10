@@ -236,6 +236,25 @@
               }
             }
           },
+          "422": {
+            "description": "The flow would navigate to a host it does not allow (outside allowHosts and EXTRA_ALLOW_HOSTS), so the run could only fail. FREE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "FLOW_BLOCKED",
+                  "flow": "demo-booking",
+                  "message": "Step 1 would navigate to bridge.example.com, which this flow does not allow, so the run cannot complete. You have not been charged.",
+                  "allowHosts": [
+                    "localhost",
+                    "127.0.0.1"
+                  ]
+                }
+              }
+            }
+          },
           "500": {
             "$ref": "#/components/responses/ServerError"
           },

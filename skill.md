@@ -132,7 +132,7 @@ curl -X POST <BASE_URL>/run/demo-booking \
 
 ## What fails free, before payment
 
-These three are checked ahead of the paywall. You are **not** charged:
+These four are checked ahead of the paywall. You are **not** charged:
 
 These checks run on the attempt that carries `X-PAYMENT`, before the payment is verified or settled — so they cost nothing. An unpaid request always gets the 402 challenge first, whatever flow name it names: that is how a directory or an agent discovers the route's price and input schema.
 
@@ -140,6 +140,7 @@ These checks run on the attempt that carries `X-PAYMENT`, before the payment is 
 |---|---|---|
 | 404 | `FLOW_NOT_FOUND` | Wrong flow name. `available` lists the real ones; `GET /flows` has the detail. |
 | 400 | `INVALID_INPUT` | Missing required input, or one that failed its `pattern`. The response echoes the full `inputs` schema. |
+| 422 | `FLOW_BLOCKED` | A non-optional `goto` would leave the flow's `allowHosts` (plus `EXTRA_ALLOW_HOSTS`), so the run could only fail. The operator must allow the host; retrying will not help. |
 | 503 | `BROWSER_UNAVAILABLE` | The operator's Chromium isn't working. Retry later or use another deployment. |
 
 ## Error codes
@@ -152,6 +153,7 @@ These checks run on the attempt that carries `X-PAYMENT`, before the payment is 
 | 400 | `INVALID_INPUT` | Inputs failed validation. Free. |
 | 400 | `BAD_REQUEST` | `/verify` without `payload` + `signature`. |
 | 404 | `FLOW_NOT_FOUND` | No such flow. Free. |
+| 422 | `FLOW_BLOCKED` | The flow would navigate to a host it does not allow. Free. |
 | 503 | `BROWSER_UNAVAILABLE` | No browser. Free. |
 | 500 | `no_payment_rail` | Server misconfigured: no valid payTo on either rail. |
 | 502 | `facilitator_unreachable` / `settlement_error` | Facilitator down. Retry; not charged. |

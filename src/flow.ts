@@ -378,3 +378,42 @@ export function hostAllowed(url: string, allowHosts: string[]): boolean {
     return host === candidate || host.endsWith(`.${candidate}`);
   });
 }
+
+/** The first step a run is certain to fail on because its navigation is not allowed. */
+export interface BlockedGoto {
+  /** 1-based step number, as the step log reports it. */
+  step: number;
+  url: string;
+  host: string;
+}
+
+/**
+ * Find a `goto` the runner will refuse, before any money moves.
+ *
+ * The runner throws "host not allowed by this flow" for a `goto` whose rendered
+ * URL falls outside `allowHosts` (plus `EXTRA_ALLOW_HOSTS`), and a flow cannot
+ * finish with a failed non-optional step. So when the URL is already known to
+ * be blocked, the paid run can only fail: refuse it instead of settling first.
+ * An `optional` goto is skipped: the runner logs its failure and carries on.
+ */
+export function blockedGoto(
+  flow: Flow,
+  inputs: Record<string, unknown>,
+  baseUrl: string,
+  extraAllowHosts: string[] = [],
+): BlockedGoto | null {
+  const allowHosts = [...flow.allowHosts, ...extraAllowHosts];
+  for (const [index, step] of flow.steps.entries()) {
+    if (step.goto === undefined || step.optional) continue;
+    const url = render(step.goto, { inputs, baseUrl });
+    if (hostAllowed(url, allowHosts)) continue;
+    let host = "(unparseable url)";
+    try {
+      host = new URL(url).host;
+    } catch {
+      // keep the placeholder: the URL itself is what is wrong
+    }
+    return { step: index + 1, url, host };
+  }
+  return null;
+}
