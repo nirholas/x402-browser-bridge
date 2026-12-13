@@ -57,7 +57,7 @@
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.12",
     "tsx": "^4.23.15",
     "typescript": "^5.7.2",
     "x402-fetch": "^1.2.0",
