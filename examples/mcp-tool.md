@@ -7,7 +7,7 @@ The interesting bit: generate one tool per flow from `GET /flows`, so adding a Y
 ## Install
 
 ```bash
-npm install @modelcontextprotocol/sdk x402-fetch viem zod
+npm install @modelcontextprotocol/sdk @x402/fetch @x402/evm viem zod
 ```
 
 ## The server
@@ -17,14 +17,20 @@ npm install @modelcontextprotocol/sdk x402-fetch viem zod
 ```ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { wrapFetchWithPayment } from "x402-fetch";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 import { z, type ZodRawShape } from "zod";
 
 const BASE_URL = process.env.BRIDGE_URL ?? "http://localhost:4034";
 
 const account = privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`);
-const pay = wrapFetchWithPayment(fetch, account, 100_000n);   // ≤ $0.10 per run
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(account));
+// ≤ $0.10 per run: checked against the requirement before anything is signed.
+client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+  if (BigInt(selectedRequirements.amount) > 100_000n) return { abort: true, reason: "over $0.10 per run" };
+});
+const pay = wrapFetchWithPayment(fetch, client);
 
 const server = new McpServer({ name: "x402-browser-bridge", version: "0.1.0" });
 
@@ -131,5 +137,5 @@ await server.connect(new StdioServerTransport());
 - **Return the screenshots as image content.** This is the single highest-value thing you can do here. When `extracted` comes back empty, the model can look at the page and tell you the form moved, the site is down, or a CAPTCHA appeared.
 - **Put the price in the tool description.** Models are noticeably more careful with a tool that says "costs $0.05 and takes seconds" than one that doesn't.
 - **Surface `authorized: false` loudly** in the description, as above. If the operator hasn't declared permission, the model should hesitate — and be able to tell the user why.
-- **Cap the wallet.** The third argument to `wrapFetchWithPayment` bounds any single run.
+- **Cap the wallet.** The `onBeforePaymentCreation` hook reads `selectedRequirements.amount` (atomic USDC) before signing and aborts anything over the cap, bounding any single run.
 - **Validate before paying.** The bridge rejects bad inputs for free, but a model that reads `list_flows` first gets it right on the first attempt and saves the round trip.

@@ -61,12 +61,14 @@ curl -s -X POST http://localhost:4034/run/demo-booking -H 'content-type: applica
 
 ## Paying (x402)
 
-Paid routes follow the x402 protocol. An unpaid call returns HTTP 402 with an
-`accepts` array listing USDC on Base and USDC on Solana. Sign for one rail,
-retry with the base64 payload in the `X-PAYMENT` header, and the 200 body
-carries the result; the settlement receipt is in the `X-PAYMENT-RESPONSE`
-header. Clients: `x402-fetch` (EVM), `@three-ws/x402-payment-modal` (browser,
-both rails), or any x402 client. The rail networks are chosen by `NETWORK`
-(EVM, `base-sepolia` by default) and `SOLANA_NETWORK` in `.env`; see
-`.env.example`. Settlement moves real USDC on the chosen network: show the user
+Paid routes follow the x402 v2 protocol. An unpaid call returns HTTP 402 with
+the challenge in the `PAYMENT-REQUIRED` header (and the body): an `accepts`
+array listing USDC on Base and USDC on Solana, with CAIP-2 networks. Sign for one
+rail, retry with the base64 payload in the `PAYMENT-SIGNATURE` header, and the
+200 body carries the result; the settlement receipt is in the `PAYMENT-RESPONSE`
+header. A run settles before the browser starts. Clients: `@x402/fetch` with
+`@x402/evm` / `@x402/svm`, `@three-ws/x402-payment-modal` (browser, both rails),
+or any x402 v2 client. The rail networks are chosen by `NETWORK` (EVM, Base
+Sepolia by default; Solana follows it, Devnet by default) and `SOLANA_NETWORK`
+in `.env`; see `.env.example`. Settlement moves real USDC on the chosen network: show the user
 the recipient, amount and network and get an explicit yes before every paid call.

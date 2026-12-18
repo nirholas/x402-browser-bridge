@@ -7,8 +7,10 @@
  * Without PRIVATE_KEY the script still shows the free catalogue and the 402.
  */
 import { writeFileSync } from "node:fs";
+import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from "@x402/core/http";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { privateKeyToAccount } from "viem/accounts";
-import { wrapFetchWithPayment, decodeXPaymentResponse } from "x402-fetch";
 
 const BASE_URL = process.env.BASE_URL ?? "http://localhost:4034";
 
@@ -60,24 +62,27 @@ if (challenge.status !== 402) {
   process.exit(1);
 }
 
-const { accepts } = (await challenge.json()) as {
-  accepts: { network: string; maxAmountRequired: string; payTo: string }[];
-};
+// x402 v2: the challenge is base64 JSON in the PAYMENT-REQUIRED header (the
+// body carries the same object).
+const { accepts } = decodePaymentRequiredHeader(challenge.headers.get("PAYMENT-REQUIRED") ?? "");
 
 console.log("402 Payment Required — this service accepts:");
 for (const accept of accepts) {
-  console.log(
-    `  ${accept.network.padEnd(14)} $${(Number(accept.maxAmountRequired) / 1e6).toFixed(2)} USDC → ${accept.payTo}`,
-  );
+  console.log(`  ${accept.network.padEnd(42)} $${(Number(accept.amount) / 1e6).toFixed(2)} USDC → ${accept.payTo}`);
 }
 
 if (!process.env.PRIVATE_KEY) {
-  console.log("\nSet PRIVATE_KEY (a funded base-sepolia wallet) to pay and run the flow.");
+  console.log("\nSet PRIVATE_KEY (a funded Base Sepolia wallet) to pay and run the flow.");
   process.exit(0);
 }
 
 const account = privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`);
-const pay = wrapFetchWithPayment(fetch, account, 100_000n); // ≤ $0.10 per call
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(account));
+// Refuse to sign more than $0.10 for a single call (USDC atomic units).
+client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+  if (BigInt(selectedRequirements.amount) > 100_000n) return { abort: true, reason: "over $0.10 per call" };
+});
+const pay = wrapFetchWithPayment(fetch, client);
 
 // ── 3. Run the flow ─────────────────────────────────────────────────────────
 const res = await pay(`${BASE_URL}/run/demo-booking`, {
@@ -90,8 +95,8 @@ const body = (await res.json()) as RunResponse;
 const run = body.run.payload;
 
 console.log(`\n${res.status} — flow ${run.status} in ${run.durationMs}ms`);
-const receiptHeader = res.headers.get("x-payment-response");
-if (receiptHeader) console.log("X-PAYMENT-RESPONSE:", decodeXPaymentResponse(receiptHeader));
+const receiptHeader = res.headers.get("PAYMENT-RESPONSE");
+if (receiptHeader) console.log("PAYMENT-RESPONSE:", decodePaymentResponseHeader(receiptHeader));
 
 console.log("\nExtracted:");
 console.log(JSON.stringify(run.extracted, null, 2));
@@ -136,27 +141,21 @@ console.log("\nRun record signature valid:", valid.valid);
 
 // ── Paying on Solana instead ────────────────────────────────────────────────
 //
-// The same 402 also offers `network: "solana"`. Build an SPL USDC
-// transferChecked to `payTo` — the facilitator's `extra.feePayer` sponsors the
-// SOL fee, so no SOL is needed — sign it, and send the base64 x402 payload:
+// The same 402 also offers a Solana entry (`solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1`,
+// Solana Devnet, by default). Register the official SVM scheme next to (or
+// instead of) the EVM one; the client picks whichever rail it has a signer for.
+// The facilitator's fee payer (`extra.feePayer`) covers the SOL network fee, so
+// no SOL is needed:
 //
-//   import { prepareSolanaCheckout, encodeX402Payment }
-//     from "@three-ws/x402-payment-modal/server";
+//   import { ExactSvmScheme } from "@x402/svm/exact/client";
+//   import { createKeyPairSignerFromBytes } from "@solana/kit";
+//   import { base58 } from "@scure/base";
 //
-//   const accept = accepts.find(a => a.network.startsWith("solana"))!;
-//   const { tx_base64 } = await prepareSolanaCheckout({ accept, buyer: wallet.publicKey.toBase58() });
-//   const signedTx = await wallet.signTransaction(tx_base64);
-//   const { x_payment } = encodeX402Payment({ accept, signedTxBase64: signedTx, resourceUrl });
-//   await fetch(resourceUrl, {
-//     method: "POST",
-//     headers: { "content-type": "application/json", "X-PAYMENT": x_payment },
-//     body: JSON.stringify(booking),
-//   });
+//   const signer = await createKeyPairSignerFromBytes(base58.decode(process.env.SOLANA_PRIVATE_KEY!));
+//   const client = new x402Client()
+//     .register("eip155:*", new ExactEvmScheme(account))
+//     .register("solana:*", new ExactSvmScheme(signer));
+//   const pay = wrapFetchWithPayment(fetch, client);
 //
-// Or with x402-fetch, pass a multi-network signer and let it pick:
-//
-//   import { createSigner } from "x402-fetch";
-//   const pay = wrapFetchWithPayment(fetch, {
-//     evm: await createSigner("base-sepolia", process.env.EVM_KEY!),
-//     svm: await createSigner("solana", process.env.SOLANA_KEY!),
-//   });
+// In a browser with Phantom, @three-ws/x402-payment-modal builds and signs the
+// SPL transfer for you (see mountSolanaCheckout in src/payments.ts).

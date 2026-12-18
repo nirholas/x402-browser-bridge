@@ -24,11 +24,11 @@ curl -s localhost:4034/flows | jq '.flows[] | {route, price, inputs: (.inputs|ke
 
 ## 2. The free failures
 
-These run on a request that carries an `X-PAYMENT` header; the dummy `x` below is enough because the checks come before the payment is read. Without the header you get the 402.
+These run on a request that carries a `PAYMENT-SIGNATURE` header; the dummy `x` below is enough because the checks come before the payment is read. Without the header you get the 402.
 
 ```bash
 # Unknown flow
-curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -H 'X-PAYMENT: x' -d '{}' | jq
+curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -H 'PAYMENT-SIGNATURE: x' -d '{}' | jq
 ```
 ```jsonc
 { "error": "FLOW_NOT_FOUND", "flow": "nope",
@@ -38,12 +38,12 @@ curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -H '
 
 ```bash
 # Missing a required input
-curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -H 'X-PAYMENT: x' -d '{}' | jq -r '.error, .message'
+curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -H 'PAYMENT-SIGNATURE: x' -d '{}' | jq -r '.error, .message'
 # INVALID_INPUT
 # missing required input "name"
 
 # Failing a pattern
-curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -H 'X-PAYMENT: x' \
+curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -H 'PAYMENT-SIGNATURE: x' \
   -d '{"name":"Ada","email":"not-an-email","date":"2026-09-01"}' | jq -r .message
 # input "email" does not match [^@\s]+@[^@\s]+\.[^@\s]+
 ```
@@ -60,44 +60,45 @@ curl -i -s -X POST localhost:4034/run/demo-booking \
 
 ```http
 HTTP/1.1 402 Payment Required
-Access-Control-Expose-Headers: x-payment-response
+Access-Control-Expose-Headers: PAYMENT-REQUIRED, PAYMENT-RESPONSE
+PAYMENT-REQUIRED: eyJ4NDAyVmVyc2lvbiI6Miwi…
 ```
+
+The `PAYMENT-REQUIRED` header is the base64 of the same object the body carries:
 
 ```jsonc
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": { "url": "http://localhost:4034/run/demo-booking", "description": "x402-browser-bridge: …",
+                "mimeType": "application/json", "serviceName": "x402-browser-bridge" },
   "accepts": [
-    { "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000",
-      "resource": "http://localhost:4034/run/demo-booking",
-      "description": "x402-browser-bridge: POST /run/demo-booking",
-      "mimeType": "application/json",
-      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-      "maxTimeoutSeconds": 60,
+    { "scheme": "exact", "network": "eip155:84532", "amount": "50000",
       "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxTimeoutSeconds": 60,
       "extra": { "name": "USDC", "version": "2" } },
-    { "scheme": "exact", "network": "solana", "maxAmountRequired": "50000",
-      "resource": "http://localhost:4034/run/demo-booking",
-      "description": "x402-browser-bridge: POST /run/demo-booking",
-      "mimeType": "application/json",
-      "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-      "maxTimeoutSeconds": 60,
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-      "extra": { "name": "USD Coin", "decimals": 6,
-                 "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4", "amount": "50000" } }
-  ]
+    { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "50000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxTimeoutSeconds": 60,
+      "extra": { "feePayer": "<the facilitator's fee payer>" } }
+  ],
+  "extensions": { "bazaar": { … } }
 }
 ```
 
-`50000` atomic USDC units = $0.05.
+`50000` atomic USDC units = $0.05. Networks are CAIP-2 ids: `eip155:84532` is Base
+Sepolia and `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` is Solana Devnet (the
+defaults); with `NETWORK=base` they are `eip155:8453` and
+`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`. `extensions.bazaar` carries this flow's
+input fields.
 
 ## 4. Pay and run
 
-Signing needs a wallet — produce the header with `npm run client` or any x402 client:
+Signing needs a wallet — produce the header with `npm run client` or any x402 v2 client. The run settles before the browser starts; the 200 carries `PAYMENT-RESPONSE` (`{ success, transaction, network, payer }`, base64):
 
 ```bash
 curl -s -X POST localhost:4034/run/demo-booking \
-  -H 'content-type: application/json' -H "X-PAYMENT: $X_PAYMENT" \
+  -H 'content-type: application/json' -H "PAYMENT-SIGNATURE: $X_PAYMENT" \
   -d '{"name":"Ada Lovelace","email":"ada@example.com","date":"2026-09-01","partySize":"4"}' \
   | jq '.run.payload | {status, durationMs, extracted}'
 ```
@@ -145,7 +146,7 @@ Save a screenshot (raw base64, no data-URI prefix):
 
 ```bash
 curl -s -X POST localhost:4034/run/demo-booking \
-  -H 'content-type: application/json' -H "X-PAYMENT: $X_PAYMENT" \
+  -H 'content-type: application/json' -H "PAYMENT-SIGNATURE: $X_PAYMENT" \
   -d '{"name":"unavailable","email":"x@example.com","date":"2026-09-01"}' \
   | jq '.run.payload | {status, error, siteSaid: .extracted.errorMessage, failedAt: (.steps[] | select(.status=="failed"))}'
 ```
@@ -166,7 +167,7 @@ Still `200`. `siteSaid` is the real answer — the restaurant refused. Retrying 
 
 ```bash
 curl -s -X POST localhost:4034/run/demo-catalog \
-  -H 'content-type: application/json' -H "X-PAYMENT: $X_PAYMENT" \
+  -H 'content-type: application/json' -H "PAYMENT-SIGNATURE: $X_PAYMENT" \
   -d '{"query":"bolt"}' | jq '.run.payload.extracted'
 ```
 
@@ -187,15 +188,17 @@ Note it's one run for every matching row — `all: true` extractors are what mak
 ```bash
 curl -s -X POST localhost:4034/verify -H 'content-type: application/json' \
   -d "$(curl -s -X POST localhost:4034/run/demo-catalog -H 'content-type: application/json' \
-        -H "X-PAYMENT: $X_PAYMENT" -d '{"query":"bolt"}' | jq -c .run)"
+        -H "PAYMENT-SIGNATURE: $X_PAYMENT" -d '{"query":"bolt"}' | jq -c .run)"
 # { "valid": true }
 ```
 
 ## 8. Errors you'll actually hit
 
 ```bash
-# Garbage payment header    → 402 "invalid X-PAYMENT header: …"
+# Garbage payment header    → 402 "invalid PAYMENT-SIGNATURE header: …"
+# x402 v1 X-PAYMENT header  → 402 "x402 v1 X-PAYMENT header is not accepted: …"
 # Wrong network signed      → 402 "unsupported rail: …"
+# Settlement failed         → 402 with the facilitator's reason; the flow does not run
 # Facilitator down          → 502 { "error": "facilitator_unreachable" }   (not charged)
 # Browser down              → 503 { "error": "BROWSER_UNAVAILABLE" }       (not charged)
 # Host not allowed by flow  → 422 { "error": "FLOW_BLOCKED" }             (not charged)

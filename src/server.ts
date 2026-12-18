@@ -3,16 +3,19 @@ import express from "express";
 import { readFileSync } from "node:fs";
 import {
   activeRails,
+  facilitatorUrl,
   mountSolanaCheckout,
   paymentReceipt,
   paywall,
   usingSuiteDefaultPayTo,
+  type RoutePrices,
   type RouteSchema,
 } from "./payments.js";
 import { blockedGoto, loadFlows, validateInputs, inputFields, InputValidationError, type Flow } from "./flow.js";
 import { FlowRunner } from "./runner.js";
 import { signed, verify } from "./sign.js";
 import { ROUTE_SCHEMAS } from "./schemas.js";
+import { liveManifest } from "./x402.js";
 
 /**
  * x402-browser-bridge — turn a website flow into a paid API.
@@ -54,12 +57,20 @@ app.use(express.json({ limit: "128kb" }));
 // declared inputs. The spec can only describe the route generically — flows are
 // loaded at boot — so the runtime challenge is where an agent learns that
 // `demo-catalog` wants `query` and `demo-booking` wants `name`/`email`/`date`.
+//
+// Every run settles BEFORE the handler (`settleFirst`). A flow drives a real
+// browser through a website and may submit forms there (`demo-booking` books a
+// table): actions that cannot be undone, so they must not run on a payment
+// that might still fail to settle. Settling after the handler would not spare
+// the buyer anything either: a failed run is still answered 200 with its step
+// log, and everything that makes a run impossible is refused free by the
+// preflight below, before the payment is verified.
 const runContract = ROUTE_SCHEMAS["POST /run/:flow"];
-const PRICES: Record<string, string> = {};
+const PRICES: RoutePrices = {};
 const SCHEMAS: Record<string, RouteSchema> = {};
 for (const flow of flows.values()) {
   const route = `POST /run/${flow.name}`;
-  PRICES[route] = flow.price;
+  PRICES[route] = { price: flow.price, settleFirst: true };
   // `pathParams` is dropped: on a concrete per-flow route the flow name is
   // already baked into the `resource` URL the challenge advertises.
   const { pathParams: _flowName, ...input } = runContract.input;
@@ -81,25 +92,26 @@ for (const flow of flows.values()) {
  * before the payment is verified or settled.
  */
 const DEFAULT_RUN_PRICE = "$0.05"; // the price openapi.json advertises for /run/{flow}
-PRICES["POST /run/:flow"] = DEFAULT_RUN_PRICE;
+PRICES["POST /run/:flow"] = { price: DEFAULT_RUN_PRICE, settleFirst: true };
 SCHEMAS["POST /run/:flow"] = runContract;
 
 /**
  * Preflight, mounted BEFORE the paywall.
  *
- * x402's `exact` scheme is pay-then-serve, so anything that makes a run
- * impossible must be caught here — while the caller still has their money.
+ * Runs settle before the handler (see PRICES above), so anything that makes a
+ * run impossible must be caught here — while the caller still has their money.
  * Unknown flow, malformed inputs, or a browser that won't start all fail free:
  * this runs before the paywall verifies or settles anything.
  *
  * It deliberately does nothing until the caller actually attempts payment. A
- * request with no `X-PAYMENT` header is either a first attempt or a discovery
- * probe, and both must fall through to the paywall and receive the 402
- * challenge — a crawler probing `/run/<invented-name>` has to learn the route's
- * price and schema, not a 404.
+ * request with no `PAYMENT-SIGNATURE` header is either a first attempt or a
+ * discovery probe, and both must fall through to the paywall and receive the
+ * 402 challenge — a crawler probing `/run/<invented-name>` has to learn the
+ * route's price and schema, not a 404. (An x402 v1 `X-PAYMENT` header also falls
+ * through, and the paywall answers it with a 402 asking for `PAYMENT-SIGNATURE`.)
  */
 app.post("/run/:flow", async (req, res, next) => {
-  if (!req.header("X-PAYMENT")) return next();
+  if (!req.header("PAYMENT-SIGNATURE")) return next();
 
   const flow = flows.get(req.params.flow);
   if (!flow) {
@@ -236,8 +248,27 @@ app.post("/verify", (req, res) => {
   res.json({ valid: verify(payload, signature) });
 });
 
-app.get("/.well-known/x402", (_req, res) => {
-  res.type("application/json").send(readFileSync("public/.well-known/x402", "utf8"));
+// Discovery manifest with the live rails (networks, payTo, facilitator), so it
+// never advertises a network or address this process would not accept.
+const manifest = JSON.parse(readFileSync("public/.well-known/x402", "utf8")) as Record<string, unknown>;
+app.get("/.well-known/x402", async (_req, res) => {
+  const doc = await liveManifest(manifest);
+  if (Array.isArray(manifest.rails)) {
+    const live = (doc.payment as { rails: { rail: string; network: string; label: string; payTo: string }[] }).rails;
+    const accepts = ((doc.resources as { accepts?: { network: string; asset: string }[] }[] | undefined)?.find(
+      (r) => r.accepts?.length,
+    )?.accepts ?? []) as { network: string; asset: string }[];
+    doc.rails = live.map((r) => ({
+      rail: r.rail,
+      network: r.network,
+      label: r.label,
+      asset: "USDC",
+      assetAddress: accepts.find((a) => a.network === r.network)?.asset,
+      payTo: r.payTo,
+      facilitator: facilitatorUrl(),
+    }));
+  }
+  res.type("application/json").send(JSON.stringify(doc, null, 2));
 });
 
 app.get("/health", async (_req, res) => {
@@ -258,8 +289,9 @@ const server = app.listen(port, () => {
   console.log(`\nx402-browser-bridge on http://localhost:${port}`);
   console.log("\nPayment rails (client picks one):");
   for (const rail of activeRails()) {
-    console.log(`  ${rail.rail.padEnd(7)} ${rail.network.padEnd(14)} USDC → ${rail.payTo}`);
+    console.log(`  ${rail.rail.padEnd(7)} ${rail.network.padEnd(40)} USDC → ${rail.payTo}`);
   }
+  console.log(`  facilitator: ${facilitatorUrl()}`);
   if (usingSuiteDefaultPayTo()) {
     console.log("  note: using suite default payTo — set PAY_TO_ADDRESS / SOLANA_PAY_TO_ADDRESS to receive funds yourself");
   }

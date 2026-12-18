@@ -32,8 +32,9 @@ npm run dev
 x402-browser-bridge on http://localhost:4034
 
 Payment rails (client picks one):
-  evm     base-sepolia   USDC → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402
-  solana  solana         USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
+  evm     eip155:84532                             USDC → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402
+  solana  solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1  USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
+  facilitator: https://x402.org/facilitator
 
 Flows loaded from flows/:
   POST /run/demo-booking       $0.05   hosts: localhost, 127.0.0.1
@@ -69,21 +70,21 @@ Free, and it's the schema you validate against locally before paying.
 
 ## 4. The free failures
 
-Worth trying deliberately, because they're the ones that don't cost you anything. They are only checked on a request that carries an `X-PAYMENT` header (any value will do here, since the check runs before the payment is read), so the examples send a dummy one. Without it you get the 402 challenge.
+Worth trying deliberately, because they're the ones that don't cost you anything. They are only checked on a request that carries a `PAYMENT-SIGNATURE` header (any value will do here, since the check runs before the payment is read), so the examples send a dummy one. Without it you get the 402 challenge.
 
 ```bash
 # Wrong flow name
-curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -H 'X-PAYMENT: x' -d '{}' | jq
+curl -s -X POST localhost:4034/run/nope -H 'content-type: application/json' -H 'PAYMENT-SIGNATURE: x' -d '{}' | jq
 # { "error": "FLOW_NOT_FOUND", "available": ["demo-booking", "demo-catalog"], … }
 
 # Missing a required input
-curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -H 'X-PAYMENT: x' -d '{}' | jq -r .message
+curl -s -X POST localhost:4034/run/demo-booking -H 'content-type: application/json' -H 'PAYMENT-SIGNATURE: x' -d '{}' | jq -r .message
 # missing required input "name"
 
 # Browser down (stop Chromium and retry) → 503 BROWSER_UNAVAILABLE
 ```
 
-The unknown flow (404), bad inputs (400), a navigation the flow forbids (422 `FLOW_BLOCKED`) and a missing browser (503) are all checked **before** the paywall. That ordering is deliberate: x402 is pay-then-serve, so anything that makes a run impossible has to be caught while the caller still has their money.
+The unknown flow (404), bad inputs (400), a navigation the flow forbids (422 `FLOW_BLOCKED`) and a missing browser (503) are all checked **before** the paywall. That ordering is deliberate: runs settle before the browser starts (a flow may submit forms that cannot be undone), so anything that makes a run impossible has to be caught while the caller still has their money.
 
 ## 5. Your first 402
 
@@ -91,13 +92,15 @@ The unknown flow (404), bad inputs (400), a navigation the flow forbids (422 `FL
 curl -s -X POST localhost:4034/run/demo-booking \
   -H 'content-type: application/json' \
   -d '{"name":"Ada Lovelace","email":"ada@example.com","date":"2026-09-01","partySize":"4"}' \
-  | jq -r '.accepts[] | "\(.network)\t$\(.maxAmountRequired|tonumber/1000000)"'
+  | jq -r '.accepts[] | "\(.network)\t$\(.amount|tonumber/1000000)"'
 ```
 
 ```
-base-sepolia	$0.05
-solana	$0.05
+eip155:84532	$0.05
+solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1	$0.05
 ```
+
+Networks are CAIP-2 ids: Base Sepolia and Solana Devnet by default. The same object arrives base64-encoded in the `PAYMENT-REQUIRED` header.
 
 ## 6. Pay and run
 
@@ -143,7 +146,7 @@ Open `confirmation.png`. That's a real screenshot of a real page that a real bro
 
 ```bash
 SIMULATE=fail curl -s -X POST localhost:4034/run/demo-booking \
-  -H 'content-type: application/json' -H "X-PAYMENT: $X_PAYMENT" \
+  -H 'content-type: application/json' -H "PAYMENT-SIGNATURE: $X_PAYMENT" \
   -d '{"name":"unavailable","email":"x@example.com","date":"2026-09-01"}' | jq '.run.payload | {status, error, extracted}'
 ```
 
@@ -245,11 +248,9 @@ One browser is shared across runs; each run gets a fresh incognito context, so c
 
 ```bash
 NETWORK=base
-# Solana is mainnet unless SOLANA_NETWORK=devnet; no value is needed for mainnet.
-FACILITATOR_URL=https://facilitator.payai.network
-SOLANA_FACILITATOR_URL=https://facilitator.payai.network
-# The built-in fee payer is the devnet sponsor; mainnet needs the mainnet one.
-SOLANA_FEE_PAYER=CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww
+# Solana follows NETWORK (mainnet here). The facilitator defaults to
+# https://facilitator.payai.network on mainnet and settles both rails; the
+# Solana fee payer is read from its /supported list.
 PAY_TO_ADDRESS=0xYourRealWallet
 SOLANA_PAY_TO_ADDRESS=YourRealSolanaWallet
 PUBLIC_BASE_URL=https://bridge.example.com
@@ -261,7 +262,7 @@ Checklist:
 - **Re-read the ToS section for every flow you serve.** This is the one that will actually cause you problems.
 - **Set `PUBLIC_BASE_URL`.** It's used both for the 402 `resource` field (facilitators check it) *and* to resolve `{{baseUrl}}` in flows.
 - **Set `SIGNING_SECRET`**, or run records are signed with a public dev key (published in `src/sign.ts`) and anyone can forge one that `/verify` accepts.
-- **Check the facilitators.** `facilitator.payai.network` lists `base` and `solana`; the default EVM facilitator (`x402.org/facilitator`) lists test networks only, so `NETWORK=base` needs `FACILITATOR_URL` set as above. Re-check with `curl <facilitator>/supported`.
+- **Check the facilitator.** With `NETWORK=base` the default is `facilitator.payai.network`, which settles Base and Solana mainnet; `x402.org/facilitator` (the testnet default) lists test networks only. At startup the server drops any rail the facilitator's `/supported` list does not include, so check the boot banner.
 - **Keep `EXTRA_ALLOW_HOSTS` empty** unless a flow needs it. Per-flow `allowHosts` is the boundary. One case needs it: the bundled demo flows allow only `localhost`, so with a public `PUBLIC_BASE_URL` their `{{baseUrl}}/demo/...` page is refused with a free `422 FLOW_BLOCKED`. Set `EXTRA_ALLOW_HOSTS=bridge.example.com` (your host), or serve your own flows.
 - **Give Chromium memory.** In Docker, `--shm-size=1gb`; without it Chromium crashes on large pages under load.
 - **Cap concurrency.** Each run is a real page. A queue in front of this is the difference between a service and an outage.

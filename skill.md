@@ -58,7 +58,7 @@ Body: the flow's declared inputs as JSON.
 
 ```bash
 curl -X POST <BASE_URL>/run/demo-booking \
-  -H 'content-type: application/json' -H "X-PAYMENT: $X_PAYMENT" \
+  -H 'content-type: application/json' -H "PAYMENT-SIGNATURE: $X_PAYMENT" \
   -d '{"name":"Ada Lovelace","email":"ada@example.com","date":"2026-09-01","partySize":"4"}'
 ```
 
@@ -92,7 +92,7 @@ curl -X POST <BASE_URL>/run/demo-booking \
     "signature": "…", "algorithm": "HMAC-SHA256"
   },
   "flow": { "name": "demo-booking", "description": "…", "price": "$0.05" },
-  "paidWith": { "rail": "evm", "network": "base-sepolia", "transaction": "0x…", "payer": "0x9a…" }
+  "paidWith": { "rail": "evm", "network": "eip155:84532", "transaction": "0x…", "payer": "0x9a…" }
 }
 ```
 
@@ -122,19 +122,21 @@ curl -X POST <BASE_URL>/run/demo-booking \
 
 ## Payment
 
-- Protocol: **x402**, `scheme: "exact"`, `x402Version: 1`.
+- Protocol: **x402**, `scheme: "exact"`, `x402Version: 2`.
 - Asset: **USDC** (6 decimals) on both rails.
 - Rails in every 402 `accepts` array:
-  - `network: "base-sepolia"` (or `base`), payTo `0x40252CFDF8B20Ed757D61ff157719F33Ec332402`, facilitator `https://x402.org/facilitator`.
-  - `network: "solana"` (or `solana-devnet`), payTo `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW`, facilitator `https://facilitator.payai.network`. `extra.feePayer` sponsors the SOL fee, so you need only USDC.
-- Pay with `x402-fetch`, `@three-ws/x402-payment-modal`, or any x402 client.
-- The 200 carries `X-PAYMENT-RESPONSE` (base64 JSON) with rail, network, transaction and payer.
+  - Base: `network: "eip155:84532"` (Base Sepolia, the default) or `eip155:8453` (Base mainnet), payTo `0x40252CFDF8B20Ed757D61ff157719F33Ec332402`.
+  - Solana: `network: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"` (Solana Devnet, the default) or `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (mainnet), payTo `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW`. `extra.feePayer` is the facilitator's fee payer and covers the SOL fee, so you need only USDC.
+  - One facilitator settles both rails: `https://x402.org/facilitator` on testnets, `https://facilitator.payai.network` on mainnet, unless the operator sets `FACILITATOR_URL`.
+- The challenge is in the `PAYMENT-REQUIRED` header (base64 JSON, same object as the body). Pay with `@x402/fetch` + `@x402/evm` / `@x402/svm`, `@three-ws/x402-payment-modal`, or any x402 v2 client; send the payment in `PAYMENT-SIGNATURE`.
+- A run settles before the browser starts (a flow may submit forms that cannot be undone). A failed settlement is a 402 and nothing runs.
+- The 200 carries `PAYMENT-RESPONSE` (base64 JSON) with `success`, `transaction`, `network` and `payer`.
 
 ## What fails free, before payment
 
 These four are checked ahead of the paywall. You are **not** charged:
 
-These checks run on the attempt that carries `X-PAYMENT`, before the payment is verified or settled — so they cost nothing. An unpaid request always gets the 402 challenge first, whatever flow name it names: that is how a directory or an agent discovers the route's price and input schema.
+These checks run on the attempt that carries `PAYMENT-SIGNATURE`, before the payment is verified or settled — so they cost nothing. An unpaid request always gets the 402 challenge first, whatever flow name it names: that is how a directory or an agent discovers the route's price and input schema.
 
 | status | `error` | fix |
 |---|---|---|
@@ -147,8 +149,8 @@ These checks run on the attempt that carries `X-PAYMENT`, before the payment is 
 
 | status | body `error` | meaning |
 |---|---|---|
-| 402 | `X-PAYMENT header is required` | Unpaid. Read `accepts`, pay, retry. |
-| 402 | `invalid X-PAYMENT header: …` / `unsupported rail: …` | Malformed payload, or a network this endpoint doesn't take. |
+| 402 | `PAYMENT-SIGNATURE header is required` | Unpaid. Read `accepts`, pay, retry. |
+| 402 | `invalid PAYMENT-SIGNATURE header: …` / `x402 v1 X-PAYMENT header is not accepted: …` / `unsupported rail: …` | Malformed payload, an x402 v1 client, or a network this endpoint doesn't take. |
 | 402 | `payment rejected: …` / `settlement failed: …` | Facilitator refused or couldn't settle. Not charged. |
 | 400 | `INVALID_INPUT` | Inputs failed validation. Free. |
 | 400 | `BAD_REQUEST` | `/verify` without `payload` + `signature`. |

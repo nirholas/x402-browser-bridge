@@ -38,7 +38,7 @@ Body: the flow's declared inputs as JSON.
     "signature": "…", "algorithm": "HMAC-SHA256"
   },
   "flow": { "name": "demo-booking", "description": "…", "price": "$0.05" },
-  "paidWith": { "rail": "evm", "network": "base-sepolia", "transaction": "0x…", "payer": "0x9a…" }
+  "paidWith": { "rail": "evm", "network": "eip155:84532", "transaction": "0x…", "payer": "0x9a…" }
 }
 ```
 
@@ -46,7 +46,7 @@ Body: the flow's declared inputs as JSON.
 
 `screenshots` values are raw base64 PNG with **no** data-URI prefix.
 
-**Pre-payment failures** — these cost nothing. They surface on the `X-PAYMENT` retry; an unpaid request to any `/run/<name>` returns the 402 challenge first, even for a flow that does not exist, so discovery works:
+**Pre-payment failures** — these cost nothing. They surface on the `PAYMENT-SIGNATURE` retry; an unpaid request to any `/run/<name>` returns the 402 challenge first, even for a flow that does not exist, so discovery works:
 
 | status | `error` | cause |
 |---|---|---|
@@ -90,7 +90,7 @@ Body: the flow's declared inputs as JSON.
 
 | status | body | when |
 |---|---|---|
-| 402 | `{ x402Version, error, accepts[] }` | No/invalid/unsupported payment |
+| 402 | `{ x402Version: 2, error, resource, accepts[], extensions }` (also base64 in `PAYMENT-REQUIRED`) | No/invalid/unsupported payment, an x402 v1 `X-PAYMENT` header, or a failed settlement (the flow does not run) |
 | 400 | `INVALID_INPUT` / `BAD_REQUEST` | Free |
 | 404 | `FLOW_NOT_FOUND` | Free |
 | 422 | `FLOW_BLOCKED` | Free |

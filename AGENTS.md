@@ -16,7 +16,8 @@ An Express service (`src/server.ts`, port 4034) and library around Puppeteer. Fl
 - `src/server.ts`: Express app, free routes, the pre-payment checks and the paid POST /run/:flow
 - `src/flow.ts`: YAML flow loading, input validation, templating, `blockedGoto` allowlist preflight
 - `src/runner.ts`: FlowRunner, Puppeteer execution, request interception, step log
-- `src/payments.ts`: dual-rail x402 paywall (verify and settle run before the route handler)
+- `src/payments.ts`: dual-rail x402 v2 paywall. Run routes are priced `{ price, settleFirst: true }`, so verify and settle run before the route handler (a flow may submit forms that cannot be undone)
+- `src/x402.ts`: the shared x402 v2 protocol layer, copied verbatim across the x402 suite; do not edit it
 - `src/sign.ts`: HMAC-SHA256 signing and verification of run records
 - `src/schemas.ts`: route schemas published in the 402
 - `flows/`: the two bundled flows (demo-booking, demo-catalog)
@@ -47,7 +48,7 @@ Run the test command above before you consider a change finished. If a command f
 
 ## Conventions
 
-- Checks that can reject a request offline (unknown flow, bad inputs, forbidden navigation, no browser) go in the `app.post("/run/:flow")` preflight in `src/server.ts`, which runs before the paywall settles. Never add one after it.
+- Checks that can reject a request offline (unknown flow, bad inputs, forbidden navigation, no browser) go in the `app.post("/run/:flow")` preflight in `src/server.ts`, which runs before the paywall verifies or settles (it acts only when a `PAYMENT-SIGNATURE` header is present). Never add one after it.
 - Keep `openapi.json` and `public/openapi.json` identical, and update `skill.md`, `docs/api.md` and the README error tables when an error code changes.
 - Flows never execute JavaScript: templating is `{{inputs.x}}` and `{{baseUrl}}` only. Do not add expression support.
 - Do not point a bundled flow at a third-party site.

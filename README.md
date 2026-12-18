@@ -27,7 +27,7 @@ curl -s localhost:4034/flows | jq '.flows[] | {route, price, inputs: (.inputs|ke
 Read the 402 challenge for a run, no wallet needed:
 
 ```bash
-curl -s -X POST localhost:4034/run/demo-catalog -H 'content-type: application/json' -d '{"query":"bolt"}' | jq '.accepts[] | {network, payTo, maxAmountRequired}'
+curl -s -X POST localhost:4034/run/demo-catalog -H 'content-type: application/json' -d '{"query":"bolt"}' | jq '.accepts[] | {network, payTo, amount}'
 ```
 
 Pay it with the example client (a throwaway Base Sepolia key funded with free test USDC from [faucet.circle.com](https://faucet.circle.com)):
@@ -110,21 +110,23 @@ Steps: `goto` · `click` · `type` · `select` · `press` · `waitFor` · `waitF
 
 ## Payment behaviour
 
-1. `POST /run/:flow` with no `X-PAYMENT` header answers 402 with one `accepts` entry per enabled rail. It does this for any flow name, including one that does not exist, so a client can discover the price and input schema.
-2. With an `X-PAYMENT` header, the service first runs the checks that can reject the request offline, and nothing is settled if one fails: unknown flow (404 `FLOW_NOT_FOUND`), inputs that fail the flow's types or patterns (400 `INVALID_INPUT`), a non-optional `goto` whose rendered URL is outside the flow's `allowHosts` plus `EXTRA_ALLOW_HOSTS` (422 `FLOW_BLOCKED`), and no usable browser (503 `BROWSER_UNAVAILABLE`).
-3. Otherwise the rail's facilitator verifies and settles, then the browser runs. The receipt is in `X-PAYMENT-RESPONSE`.
+The service speaks x402 v2.
+
+1. `POST /run/:flow` with no `PAYMENT-SIGNATURE` header answers 402 with the `PaymentRequired` object in the `PAYMENT-REQUIRED` header (base64) and as the body: one `accepts` entry per enabled rail, CAIP-2 networks, and the flow's input schema in `extensions.bazaar`. It does this for any flow name, including one that does not exist, so a client can discover the price and input schema.
+2. With a `PAYMENT-SIGNATURE` header, the service first runs the checks that can reject the request offline, and nothing is settled if one fails: unknown flow (404 `FLOW_NOT_FOUND`), inputs that fail the flow's types or patterns (400 `INVALID_INPUT`), a non-optional `goto` whose rendered URL is outside the flow's `allowHosts` plus `EXTRA_ALLOW_HOSTS` (422 `FLOW_BLOCKED`), and no usable browser (503 `BROWSER_UNAVAILABLE`).
+3. Otherwise the facilitator verifies and settles, then the browser runs. Runs settle **before** the browser starts on purpose: a flow can submit forms on a site (the demo books a table), which cannot be undone, so it never runs on a payment that might still fail to settle. A failed settlement is a 402 and no browser starts. The receipt (`success`, `transaction`, `network`, `payer`) is in `PAYMENT-RESPONSE`, and the body's `paidWith` carries the same transaction.
 
 **A run that fails after settlement is a paid 200 with `status: "failed"`, not a refund.** The record carries the step that broke, a `failure` screenshot and whatever the page said, which is often the real answer ("no tables available"). Failures the service cannot know about in advance (a selector that is absent, a site that changed, a timeout) land here.
 
-| Rail | Default network | Variables | Facilitator default |
+| Rail | Default network | Mainnet (`NETWORK=base`) | Variables |
 | --- | --- | --- | --- |
-| EVM | `base-sepolia` (`NETWORK=base` for mainnet) | `PAY_TO_ADDRESS` | `FACILITATOR_URL`, `https://x402.org/facilitator` |
-| Solana | `solana` mainnet (`SOLANA_NETWORK=devnet` for devnet) | `SOLANA_PAY_TO_ADDRESS`, `SOLANA_FEE_PAYER` | `SOLANA_FACILITATOR_URL`, `https://facilitator.payai.network` |
+| EVM | Base Sepolia `eip155:84532` | Base `eip155:8453` | `NETWORK`, `PAY_TO_ADDRESS` |
+| Solana | Solana Devnet `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` | Solana `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` | `SOLANA_NETWORK` (unset: follows `NETWORK`), `SOLANA_PAY_TO_ADDRESS` |
 
-Both pay-to addresses default to the public receive addresses of the x402 suite, so payments go to the suite's wallets until you set your own. Three defaults to know before you leave the demo setup (facilitator `/supported` lists checked on 2026-12-10, re-check with `curl <facilitator>/supported`):
+Both pay-to addresses default to the public receive addresses of the x402 suite, so payments go to the suite's wallets until you set your own. Defaults to know before you leave the demo setup:
 
-- The default EVM facilitator lists test networks only. For `NETWORK=base` set `FACILITATOR_URL=https://facilitator.payai.network`, which lists `base` and `solana`.
-- The Solana rail defaults to mainnet, but `SOLANA_FEE_PAYER` defaults to the devnet sponsor `2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4`. For `solana` mainnet set `SOLANA_FEE_PAYER=CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww`. Only the value `devnet` changes `SOLANA_NETWORK`, so `mainnet-beta` (as in `.env.example`) is the same as unset.
+- Both rails default to testnets, and one facilitator settles both: `https://x402.org/facilitator` on testnets, `https://facilitator.payai.network` on mainnet, unless `FACILITATOR_URL` is set. At startup the service reads the facilitator's `/supported` list and drops any rail it cannot settle.
+- The Solana fee payer (`extra.feePayer`) comes from the facilitator's `/supported` list, so it always matches the facilitator in use; payers need USDC only.
 - `SIGNING_SECRET` falls back to a public development secret (an empty value counts as unset). Run records signed with it prove nothing: anyone can forge one that `/verify` accepts. Set your own before you rely on a record.
 
 ## Configuration
@@ -198,11 +200,11 @@ No JavaScript: steps are a fixed set of actions and templating has no expression
 
 ### What does a run cost, and on which networks?
 
-`$0.05` by default, set per flow with `price: "$0.05"`, as USDC on Base (`base-sepolia` by default) or Solana (`solana` mainnet by default). Each 402 lists both rails and the client picks. `/flows`, `/verify` and `/health` are free.
+`$0.05` by default, set per flow with `price: "$0.05"`, as USDC on Base or Solana, both on testnets by default (Base Sepolia, Solana Devnet; `NETWORK=base` for mainnet). Each 402 lists both rails and the client picks. `/flows`, `/verify` and `/health` are free.
 
 ### Am I charged if the run fails?
 
-Not for an unknown flow, bad inputs, a navigation the flow forbids, or a missing browser, when the request carries a payment header: those are refused before settlement. A run that starts and then fails (for example a missing selector or a timeout) has already been paid for, and comes back as a 200 with `status: "failed"`, the failing step and a screenshot. There is no refund.
+Not for an unknown flow, bad inputs, a navigation the flow forbids, or a missing browser, when the request carries a payment header: those are refused before settlement. A run that starts and then fails (for example a missing selector or a timeout) has already been paid for, because runs settle before the browser starts, and comes back as a 200 with `status: "failed"`, the failing step and a screenshot. There is no refund. If settlement itself fails, you get a 402 and the flow never runs.
 
 ### How do I check a run record is genuine?
 
@@ -210,7 +212,7 @@ POST the `payload` and `signature` to `/verify`. It recomputes the HMAC-SHA256 w
 
 ### Can I run it in production?
 
-Yes, with these set: your own `PAY_TO_ADDRESS` and `SOLANA_PAY_TO_ADDRESS`, a facilitator that lists your networks (see Payment behaviour), `SOLANA_FEE_PAYER` for Solana mainnet, a private `SIGNING_SECRET`, `PUBLIC_BASE_URL`, and `EXTRA_ALLOW_HOSTS` if the bundled demo flows should work on that host. Give Chromium memory (in Docker, `--shm-size=1gb`) and put a queue in front: every run is a real page load.
+Yes, with these set: your own `PAY_TO_ADDRESS` and `SOLANA_PAY_TO_ADDRESS`, `NETWORK=base` for mainnet (the default facilitator then is PayAI, which settles both rails; see Payment behaviour), a private `SIGNING_SECRET`, `PUBLIC_BASE_URL`, and `EXTRA_ALLOW_HOSTS` if the bundled demo flows should work on that host. Give Chromium memory (in Docker, `--shm-size=1gb`) and put a queue in front: every run is a real page load.
 
 ### Does it work with Claude, MCP or other agents?
 
