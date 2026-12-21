@@ -54,15 +54,15 @@
     "@x402/svm": "^2.34.0",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
-    "puppeteer": "^26.1.0",
-    "viem": "^2.58.10",
+    "puppeteer": "^26.2.0",
+    "viem": "^2.58.13",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@x402/fetch": "^2.34.0",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "bigint-buffer": "file:vendor/bigint-buffer"
   },
